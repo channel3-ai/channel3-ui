@@ -89,6 +89,89 @@ describe("useProductSearch", () => {
     await waitFor(() => expect(fetchSearch).toHaveBeenCalledTimes(1));
   });
 
+  describe("with autoSearch off, after a submit", () => {
+    const setup = async () => {
+      const fetchSearch = vi.fn<SearchFetcher>().mockResolvedValue({ products: [product("a")] });
+      const hook = renderHook(
+        () => useProductSearch({ fetchSearch, debounceMs: 10, autoSearch: false }),
+        { wrapper: createQueryWrapper() },
+      );
+      act(() => hook.result.current.setQuery("nike"));
+      act(() => hook.result.current.submit());
+      await waitFor(() => expect(hook.result.current.results).toHaveLength(1));
+      return { fetchSearch, ...hook };
+    };
+    const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 60)));
+
+    it("does not search when the query, filters or image change", async () => {
+      const { fetchSearch, result } = await setup();
+
+      act(() => result.current.setQuery("adidas"));
+      act(() => result.current.setFilters({ ...result.current.filters, brands: [{ id: "x", name: "X" }] }));
+      act(() => result.current.searchByImage({ imageUrl: "https://img.example/shoe.jpg" }));
+      await settle();
+
+      expect(fetchSearch).toHaveBeenCalledTimes(1);
+      expect(result.current.results.map((p) => p.id)).toEqual(["a"]);
+    });
+
+    it("searches with the newest query, filters and image on the next submit", async () => {
+      const { fetchSearch, result } = await setup();
+
+      act(() => {
+        result.current.setQuery("adidas");
+        result.current.setFilters({ ...result.current.filters, brands: [{ id: "x", name: "X" }] });
+        result.current.searchByImage({ imageUrl: "https://img.example/shoe.jpg" });
+      });
+      act(() => result.current.submit());
+      await waitFor(() => expect(fetchSearch).toHaveBeenCalledTimes(2));
+
+      expect(fetchSearch).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          query: "adidas",
+          imageUrl: "https://img.example/shoe.jpg",
+          filters: expect.objectContaining({ brand_ids: ["x"] }),
+        }),
+      );
+    });
+
+    it("keeps a pending search when a change lands before the debounce ends", async () => {
+      const { fetchSearch, result } = await setup();
+
+      act(() => result.current.setQuery("adidas"));
+      act(() => result.current.submit());
+      act(() => result.current.setQuery("puma"));
+      await settle();
+
+      expect(fetchSearch).toHaveBeenCalledTimes(2);
+      expect(fetchSearch).toHaveBeenLastCalledWith(expect.objectContaining({ query: "adidas" }));
+    });
+
+    it("does not search after reset until the next submit", async () => {
+      const { fetchSearch, result } = await setup();
+
+      act(() => result.current.reset());
+      act(() => result.current.setQuery("puma"));
+      await settle();
+      expect(fetchSearch).toHaveBeenCalledTimes(1);
+      expect(result.current.results).toEqual([]);
+
+      act(() => result.current.submit());
+      await waitFor(() => expect(fetchSearch).toHaveBeenCalledTimes(2));
+    });
+
+    it("drops a pending search when reset lands before the debounce ends", async () => {
+      const { fetchSearch, result } = await setup();
+
+      act(() => result.current.submit());
+      act(() => result.current.reset());
+      await settle();
+
+      expect(fetchSearch).toHaveBeenCalledTimes(1);
+      expect(result.current.results).toEqual([]);
+    });
+  });
+
   it("searches on mount when searchOnMount is set and there is a query", async () => {
     const fetchSearch = vi.fn<SearchFetcher>().mockResolvedValue({ products: [product("a")] });
     const { result } = renderHook(
