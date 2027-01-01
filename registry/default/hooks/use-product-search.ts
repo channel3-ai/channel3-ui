@@ -94,13 +94,18 @@ export function useProductSearch({
   const [active, setActive] = React.useState<SearchCriteria | null>(null);
 
   const skipFirst = React.useRef(!searchOnMount);
+  const latest = React.useRef<SearchCriteria>({ query, filters, image });
+
+  React.useEffect(() => {
+    latest.current = { query, filters, image };
+  }, [query, filters, image]);
 
   React.useEffect(() => {
     if (skipFirst.current && submitNonce === 0) {
       skipFirst.current = false;
       return;
     }
-    if (!autoSearch && submitNonce === 0) {
+    if (!autoSearch) {
       return;
     }
     const timer = setTimeout(() => {
@@ -108,6 +113,18 @@ export function useProductSearch({
     }, debounceMs);
     return () => clearTimeout(timer);
   }, [query, filters, image, submitNonce, autoSearch, debounceMs]);
+
+  // With autoSearch off only submit() (or reset(), which zeroes the nonce) restarts this
+  // timer. It searches what was entered at submit time, so later edits neither cancel nor
+  // add a search.
+  React.useEffect(() => {
+    if (autoSearch || submitNonce === 0) {
+      return;
+    }
+    const criteria = latest.current;
+    const timer = setTimeout(() => setActive(criteria), debounceMs);
+    return () => clearTimeout(timer);
+  }, [submitNonce, autoSearch, debounceMs]);
 
   const enabled = active != null && hasCriteria(active.query, active.image);
 
